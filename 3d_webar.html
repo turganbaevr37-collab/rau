@@ -1,0 +1,1954 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>3D & AR Шахматы — Игра с ботом</title>
+    <!-- Tailwind CSS для чистого, адаптивного интерфейса -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Three.js (3D движок) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- OrbitControls для вращения и масштабирования камеры -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <!-- Chess.js для 100% точных правил шахмат (рокировка, взятие на проходе, превращение, шах и мат) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: radial-gradient(circle at 50% 35%, #f4f6f9 0%, #dde3ec 100%);
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            touch-action: none;
+        }
+        /* Видеофон для режима AR-камеры (Fallback для iOS и браузеров без WebXR) */
+        #ar-video-bg {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            z-index: 0;
+            display: none;
+        }
+        /* Стеклянные панели HUD в светлом минималистичном стиле */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.84);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.7);
+            box-shadow: 0 8px 32px rgba(15, 23, 42, 0.08);
+        }
+        .glass-btn {
+            background: rgba(255, 255, 255, 0.9);
+            border: 1px solid rgba(226, 232, 240, 0.9);
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+            transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .glass-btn:active {
+            transform: scale(0.95);
+        }
+        .glass-btn:hover {
+            background: #ffffff;
+            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
+        }
+        @keyframes pulse-soft {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.03); }
+        }
+        .animate-pulse-soft {
+            animation: pulse-soft 2s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Видеопоток задней камеры телефона для AR-режима -->
+    <video id="ar-video-bg" autoplay playsinline muted></video>
+
+    <!-- Контейнер для 3D сцены Three.js -->
+    <div id="canvas-container"></div>
+
+    <!-- Главный интерфейс (HUD Overlay — работает и на экране, и поверх WebXR DOM Overlay) -->
+    <div id="hud-overlay" class="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
+        
+        <!-- ВЕРХНЯЯ ПАНЕЛЬ: Статус игры, счёт срубленных фигур и кнопка AR -->
+        <div class="flex flex-col gap-2 w-full max-w-4xl mx-auto">
+            <div class="flex items-center justify-between gap-2">
+                <!-- Индикатор статуса -->
+                <div class="glass-panel pointer-events-auto rounded-2xl px-3.5 py-2 sm:px-4 sm:py-2.5 flex items-center gap-2.5">
+                    <span id="status-dot" class="w-3 h-3 rounded-full bg-emerald-500 shadow-sm shrink-0"></span>
+                    <div class="flex flex-col">
+                        <span id="status-text" class="text-xs sm:text-sm font-bold text-slate-800 leading-tight">Ваш ход (Белые)</span>
+                        <span id="sub-status-text" class="text-[11px] text-slate-500 leading-tight">Сложность: Тактик</span>
+                    </div>
+                </div>
+
+                <!-- Правая группа: Звук, Настройки, Кнопка AR -->
+                <div class="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+                    <button id="btn-sound" title="Звук" class="glass-btn rounded-2xl p-2.5 sm:p-3 text-slate-700 flex items-center justify-center">
+                        <svg id="icon-sound-on" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
+                        </svg>
+                        <svg id="icon-sound-off" class="w-5 h-5 hidden text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/>
+                        </svg>
+                    </button>
+
+                    <button id="btn-ar" class="pointer-events-auto bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs sm:text-sm font-semibold shadow-lg flex items-center gap-2 transition">
+                        <svg class="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/>
+                            <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+                            <line x1="12" y1="22.08" x2="12" y2="12"/>
+                        </svg>
+                        <span id="btn-ar-label">Открыть в AR / Камера</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Панель срубленных фигур и преимущество по материалу -->
+            <div class="flex items-center justify-between gap-2 px-1">
+                <div class="glass-panel rounded-xl px-2.5 py-1 flex items-center gap-1.5 text-xs text-slate-700 min-h-[28px]">
+                    <span class="font-medium text-slate-400">Вы:</span>
+                    <div id="captured-by-player" class="flex items-center flex-wrap gap-0.5 text-sm leading-none"></div>
+                    <span id="player-advantage" class="font-bold text-emerald-600 text-[11px] ml-1"></span>
+                </div>
+                <div class="glass-panel rounded-xl px-2.5 py-1 flex items-center gap-1.5 text-xs text-slate-700 min-h-[28px]">
+                    <span class="font-medium text-slate-400">Бот:</span>
+                    <div id="captured-by-bot" class="flex items-center flex-wrap gap-0.5 text-sm leading-none"></div>
+                    <span id="bot-advantage" class="font-bold text-amber-600 text-[11px] ml-1"></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- ЦЕНТРАЛЬНАЯ ПОДСКАЗКА ДЛЯ AR-РЕЖИМА (появляется только в AR) -->
+        <div id="ar-helper-banner" class="hidden self-center glass-panel pointer-events-auto rounded-2xl px-4 py-3 max-w-sm text-center shadow-xl">
+            <p id="ar-helper-text" class="text-xs sm:text-sm font-medium text-slate-800">
+                Наведите камеру на стол или пол и коснитесь экрана, чтобы поставить доску.
+            </p>
+            <!-- Ползунок масштаба для режима камеры / AR -->
+            <div id="ar-scale-controls" class="mt-2.5 pt-2 border-t border-slate-200/70 flex items-center justify-between gap-3">
+                <span class="text-xs font-medium text-slate-600">Размер:</span>
+                <input id="ar-scale-slider" type="range" min="0.4" max="1.8" step="0.05" value="1" class="w-full accent-slate-900 cursor-pointer">
+                <button id="btn-reset-cam" class="text-xs font-semibold text-amber-600 hover:text-amber-700 whitespace-nowrap">Центр</button>
+            </div>
+        </div>
+
+        <!-- НИЖНЯЯ ПАНЕЛЬ УПРАВЛЕНИЯ -->
+        <div class="w-full max-w-2xl mx-auto pointer-events-auto">
+            <div class="glass-panel rounded-2xl p-2 sm:p-2.5 flex items-center justify-between gap-1.5 sm:gap-2">
+                <!-- Новая игра / Настройки партии -->
+                <button id="btn-new-game" class="glass-btn flex-1 rounded-xl py-2.5 px-2 sm:px-3 text-xs sm:text-sm font-semibold text-slate-800 flex items-center justify-center gap-1.5">
+                    <svg class="w-4 h-4 text-slate-600 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                    </svg>
+                    <span>Новая</span>
+                </button>
+
+                <!-- Отменить ход -->
+                <button id="btn-undo" class="glass-btn flex-1 rounded-xl py-2.5 px-2 sm:px-3 text-xs sm:text-sm font-semibold text-slate-800 flex items-center justify-center gap-1.5">
+                    <svg class="w-4 h-4 text-slate-600 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/>
+                    </svg>
+                    <span>Назад</span>
+                </button>
+
+                <!-- Подсказка лучшего хода -->
+                <button id="btn-hint" class="glass-btn flex-1 rounded-xl py-2.5 px-2 sm:px-3 text-xs sm:text-sm font-semibold text-slate-800 flex items-center justify-center gap-1.5">
+                    <svg class="w-4 h-4 text-amber-500 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/>
+                    </svg>
+                    <span>Подсказка</span>
+                </button>
+
+                <!-- Развернуть камеру -->
+                <button id="btn-flip-cam" class="glass-btn rounded-xl py-2.5 px-3 text-xs sm:text-sm font-semibold text-slate-800 flex items-center justify-center gap-1" title="Повернуть камеру">
+                    <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО: Настройки новой игры -->
+    <div id="modal-new-game" class="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-100">
+            <h2 class="text-xl font-bold text-slate-900 mb-1">Новая партия</h2>
+            <p class="text-xs text-slate-500 mb-5">Выберите сторону и уровень интеллекта бота</p>
+
+            <!-- Выбор цвета фигур -->
+            <div class="mb-4">
+                <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Ваши фигуры</label>
+                <div class="grid grid-cols-2 gap-2.5">
+                    <button type="button" data-color="w" class="side-select-btn active border-2 border-slate-900 bg-slate-50 rounded-2xl p-3 flex flex-col items-center gap-1 transition">
+                        <span class="text-2xl">♔</span>
+                        <span class="text-xs font-bold text-slate-800">Белые (первый ход)</span>
+                    </button>
+                    <button type="button" data-color="b" class="side-select-btn border-2 border-slate-200 bg-white rounded-2xl p-3 flex flex-col items-center gap-1 transition">
+                        <span class="text-2xl">♚</span>
+                        <span class="text-xs font-bold text-slate-800">Чёрные</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Выбор сложности бота -->
+            <div class="mb-6">
+                <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Сложность бота</label>
+                <div class="flex flex-col gap-2">
+                    <button type="button" data-diff="1" class="diff-select-btn border-2 border-slate-200 rounded-2xl px-4 py-2.5 text-left flex items-center justify-between transition">
+                        <div>
+                            <div class="text-sm font-bold text-slate-800">Легкий (Новичок)</div>
+                            <div class="text-[11px] text-slate-500">Делает неточности, подходит для обучения</div>
+                        </div>
+                        <span class="text-xs font-bold px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-700">Ур. 1</span>
+                    </button>
+                    <button type="button" data-diff="2" class="diff-select-btn active border-2 border-slate-900 bg-slate-50 rounded-2xl px-4 py-2.5 text-left flex items-center justify-between transition">
+                        <div>
+                            <div class="text-sm font-bold text-slate-800">Средний (Тактик)</div>
+                            <div class="text-[11px] text-slate-500">Видит тактические удары и вилки</div>
+                        </div>
+                        <span class="text-xs font-bold px-2 py-0.5 rounded-lg bg-amber-100 text-amber-700">Ур. 2</span>
+                    </button>
+                    <button type="button" data-diff="3" class="diff-select-btn border-2 border-slate-200 rounded-2xl px-4 py-2.5 text-left flex items-center justify-between transition">
+                        <div>
+                            <div class="text-sm font-bold text-slate-800">Сложный (Гроссмейстер)</div>
+                            <div class="text-[11px] text-slate-500">Глубокий просчёт позиции с альфа-бета отсечением</div>
+                        </div>
+                        <span class="text-xs font-bold px-2 py-0.5 rounded-lg bg-rose-100 text-rose-700">Ур. 3</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="flex gap-2.5">
+                <button id="btn-cancel-new" class="flex-1 py-3 rounded-2xl font-semibold text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition">Отмена</button>
+                <button id="btn-start-new" class="flex-1 py-3 rounded-2xl font-semibold text-sm text-white bg-slate-900 hover:bg-slate-800 shadow-lg transition">Начать игру</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО: Превращение пешки -->
+    <div id="modal-promotion" class="fixed inset-0 z-30 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-xs w-full p-5 shadow-2xl text-center">
+            <h3 class="text-base font-bold text-slate-900 mb-1">Превращение пешки</h3>
+            <p class="text-xs text-slate-500 mb-4">Выберите новую фигуру</p>
+            <div class="grid grid-cols-4 gap-2">
+                <button data-promo="q" class="promo-btn bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-2xl py-3 flex flex-col items-center gap-1 transition">
+                    <span class="text-3xl" id="promo-icon-q">♕</span>
+                    <span class="text-[11px] font-semibold text-slate-700">Ферзь</span>
+                </button>
+                <button data-promo="r" class="promo-btn bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-2xl py-3 flex flex-col items-center gap-1 transition">
+                    <span class="text-3xl" id="promo-icon-r">♖</span>
+                    <span class="text-[11px] font-semibold text-slate-700">Ладья</span>
+                </button>
+                <button data-promo="b" class="promo-btn bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-2xl py-3 flex flex-col items-center gap-1 transition">
+                    <span class="text-3xl" id="promo-icon-b">♗</span>
+                    <span class="text-[11px] font-semibold text-slate-700">Слон</span>
+                </button>
+                <button data-promo="n" class="promo-btn bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-2xl py-3 flex flex-col items-center gap-1 transition">
+                    <span class="text-3xl" id="promo-icon-n">♘</span>
+                    <span class="text-[11px] font-semibold text-slate-700">Конь</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО: Окончание партии (Мат / Пат / Ничья) -->
+    <div id="modal-gameover" class="fixed inset-0 z-30 bg-slate-900/45 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-xs w-full p-6 shadow-2xl text-center animate-pulse-soft">
+            <div id="gameover-emoji" class="text-5xl mb-3">🏆</div>
+            <h2 id="gameover-title" class="text-xl font-bold text-slate-900 mb-1">Победа!</h2>
+            <p id="gameover-desc" class="text-xs text-slate-500 mb-5">Мат чёрному королю</p>
+            <button id="btn-gameover-restart" class="w-full py-3 rounded-2xl font-semibold text-sm text-white bg-slate-900 hover:bg-slate-800 shadow-lg transition">
+                Сыграть ещё раз
+            </button>
+        </div>
+    </div>
+
+    <!-- Всплывающее уведомление (Toast) вместо alert() -->
+    <div id="toast-msg" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 bg-slate-900/90 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-xl opacity-0 pointer-events-none transition-opacity duration-300">
+        Сообщение
+    </div>
+
+<script>
+/**
+ * ============================================================================
+ * 1. ПРОЦЕДУРНЫЙ ЗВУКОВОЙ СИНТЕЗАТОР (Web Audio API — без внешних аудиофайлов)
+ * ============================================================================
+ */
+class ChessAudio {
+    constructor() {
+        this.ctx = null;
+        this.muted = false;
+    }
+
+    init() {
+        if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume();
+        }
+    }
+
+    // Деревянный стук фигуры при обычном ходе
+    playMove() {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(210, now);
+        osc.frequency.exponentialRampToValueAtTime(75, now + 0.08);
+
+        gain.gain.setValueAtTime(0.35, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.09);
+    }
+
+    // Плотный удар + звон при взятии фигуры
+    playCapture() {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        // Низкий удар
+        const osc1 = this.ctx.createOscillator();
+        const gain1 = this.ctx.createGain();
+        osc1.type = 'sine';
+        osc1.frequency.setValueAtTime(160, now);
+        osc1.frequency.exponentialRampToValueAtTime(42, now + 0.16);
+        gain1.gain.setValueAtTime(0.5, now);
+        gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+        osc1.connect(gain1);
+        gain1.connect(this.ctx.destination);
+        osc1.start(now);
+        osc1.stop(now + 0.17);
+
+        // Высокий искрящийся призвук
+        const osc2 = this.ctx.createOscillator();
+        const gain2 = this.ctx.createGain();
+        osc2.type = 'triangle';
+        osc2.frequency.setValueAtTime(680, now);
+        osc2.frequency.exponentialRampToValueAtTime(1120, now + 0.14);
+        gain2.gain.setValueAtTime(0.18, now);
+        gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+        osc2.connect(gain2);
+        gain2.connect(this.ctx.destination);
+        osc2.start(now);
+        osc2.stop(now + 0.15);
+    }
+
+    // Тревожный двойной сигнал при Шахе
+    playCheck() {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        [440, 554.37].forEach((freq, idx) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+            gain.gain.setValueAtTime(0.25, now + idx * 0.11);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.18);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + idx * 0.11);
+            osc.stop(now + idx * 0.11 + 0.18);
+        });
+    }
+
+    // Фанфары при победе / окончании игры
+    playGameOver(isWin) {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        const notes = isWin ? [523.25, 659.25, 783.99, 1046.50] : [440, 392, 349.23, 293.66];
+        notes.forEach((freq, i) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now + i * 0.12);
+            gain.gain.setValueAtTime(0.24, now + i * 0.12);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.12 + 0.35);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + i * 0.12);
+            osc.stop(now + i * 0.12 + 0.35);
+        });
+    }
+}
+
+const audio = new ChessAudio();
+
+/**
+ * ============================================================================
+ * 2. ШАХМАТНЫЙ ИИ (Minimax + Alpha-Beta отсечение + позиционные таблицы)
+ * ============================================================================
+ */
+const PIECE_WEIGHTS = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+
+// Позиционные таблицы (для белых, для чёрных зеркалятся по вертикали)
+const PST = {
+    p: [
+        [ 0,  0,  0,  0,  0,  0,  0,  0],
+        [50, 50, 50, 50, 50, 50, 50, 50],
+        [10, 10, 20, 30, 30, 20, 10, 10],
+        [ 5,  5, 10, 25, 25, 10,  5,  5],
+        [ 0,  0,  0, 20, 20,  0,  0,  0],
+        [ 5, -5,-10,  0,  0,-10, -5,  5],
+        [ 5, 10, 10,-20,-20, 10, 10,  5],
+        [ 0,  0,  0,  0,  0,  0,  0,  0]
+    ],
+    n: [
+        [-50,-40,-30,-30,-30,-30,-40,-50],
+        [-40,-20,  0,  0,  0,  0,-20,-40],
+        [-30,  0, 10, 15, 15, 10,  0,-30],
+        [-30,  5, 15, 20, 20, 15,  5,-30],
+        [-30,  0, 15, 20, 20, 15,  0,-30],
+        [-30,  5, 10, 15, 15, 10,  5,-30],
+        [-40,-20,  0,  5,  5,  0,-20,-40],
+        [-50,-40,-30,-30,-30,-30,-40,-50]
+    ],
+    b: [
+        [-20,-10,-10,-10,-10,-10,-10,-20],
+        [-10,  0,  0,  0,  0,  0,  0,-10],
+        [-10,  0,  5, 10, 10,  5,  0,-10],
+        [-10,  5,  5, 10, 10,  5,  5,-10],
+        [-10,  0, 10, 10, 10, 10,  0,-10],
+        [-10, 10, 10, 10, 10, 10, 10,-10],
+        [-10,  5,  0,  0,  0,  0,  5,-10],
+        [-20,-10,-10,-10,-10,-10,-10,-20]
+    ],
+    r: [
+        [  0,  0,  0,  0,  0,  0,  0,  0],
+        [  5, 10, 10, 10, 10, 10, 10,  5],
+        [ -5,  0,  0,  0,  0,  0,  0, -5],
+        [ -5,  0,  0,  0,  0,  0,  0, -5],
+        [ -5,  0,  0,  0,  0,  0,  0, -5],
+        [ -5,  0,  0,  0,  0,  0,  0, -5],
+        [ -5,  0,  0,  0,  0,  0,  0, -5],
+        [  0,  0,  0,  5,  5,  0,  0,  0]
+    ],
+    q: [
+        [-20,-10,-10, -5, -5,-10,-10,-20],
+        [-10,  0,  0,  0,  0,  0,  0,-10],
+        [-10,  0,  5,  5,  5,  5,  0,-10],
+        [ -5,  0,  5,  5,  5,  5,  0, -5],
+        [  0,  0,  5,  5,  5,  5,  0, -5],
+        [-10,  5,  5,  5,  5,  5,  0,-10],
+        [-10,  0,  5,  0,  0,  0,  0,-10],
+        [-20,-10,-10, -5, -5,-10,-10,-20]
+    ],
+    k: [
+        [-30,-40,-40,-50,-50,-40,-40,-30],
+        [-30,-40,-40,-50,-50,-40,-40,-30],
+        [-30,-40,-40,-50,-50,-40,-40,-30],
+        [-30,-40,-40,-50,-50,-40,-40,-30],
+        [-20,-30,-30,-40,-40,-30,-30,-20],
+        [-10,-20,-20,-20,-20,-20,-20,-10],
+        [ 20, 20,  0,  0,  0,  0, 20, 20],
+        [ 20, 30, 10,  0,  0, 10, 30, 20]
+    ]
+};
+
+function evaluateBoard(game) {
+    const board = game.board();
+    let totalScore = 0;
+
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            const piece = board[r][c];
+            if (!piece) continue;
+
+            const baseValue = PIECE_WEIGHTS[piece.type] || 0;
+            const tableRow = piece.color === 'w' ? r : (7 - r);
+            const posBonus = PST[piece.type] ? PST[piece.type][tableRow][c] : 0;
+            const value = baseValue + posBonus;
+
+            totalScore += (piece.color === 'w') ? value : -value;
+        }
+    }
+    return totalScore;
+}
+
+function minimax(game, depth, alpha, beta, isMaximizing) {
+    if (depth === 0 || game.game_over()) {
+        if (game.in_checkmate()) {
+            return isMaximizing ? -99999 - depth : 99999 + depth;
+        }
+        if (game.in_draw() || game.in_stalemate()) {
+            return 0;
+        }
+        return evaluateBoard(game);
+    }
+
+    const moves = game.moves({ verbose: true });
+    // Сортируем ходы: взятия и превращения первыми для ускорения альфа-бета отсечения
+    moves.sort((a, b) => ((b.captured ? 10 : 0) + (b.promotion ? 8 : 0)) - ((a.captured ? 10 : 0) + (a.promotion ? 8 : 0)));
+
+    if (isMaximizing) {
+        let maxEval = -Infinity;
+        for (let i = 0; i < moves.length; i++) {
+            game.move(moves[i]);
+            const ev = minimax(game, depth - 1, alpha, beta, false);
+            game.undo();
+            maxEval = Math.max(maxEval, ev);
+            alpha = Math.max(alpha, ev);
+            if (beta <= alpha) break;
+        }
+        return maxEval;
+    } else {
+        let minEval = Infinity;
+        for (let i = 0; i < moves.length; i++) {
+            game.move(moves[i]);
+            const ev = minimax(game, depth - 1, alpha, beta, true);
+            game.undo();
+            minEval = Math.min(minEval, ev);
+            beta = Math.min(beta, ev);
+            if (beta <= alpha) break;
+        }
+        return minEval;
+    }
+}
+
+function getBestAIMove(game, difficulty) {
+    const moves = game.moves({ verbose: true });
+    if (moves.length === 0) return null;
+
+    // Уровень 1 (Новичок): 45% случайный ход, 55% глубина 1
+    if (difficulty === 1 && Math.random() < 0.45) {
+        return moves[Math.floor(Math.random() * moves.length)];
+    }
+
+    const depth = difficulty === 1 ? 1 : (difficulty === 2 ? 2 : 3);
+    const isMaximizing = game.turn() === 'w';
+    let bestMove = null;
+    let bestValue = isMaximizing ? -Infinity : Infinity;
+
+    // Перемешиваем равнозначные ходы для разнообразия партий
+    moves.sort(() => Math.random() - 0.5);
+    moves.sort((a, b) => (b.captured ? 5 : 0) - (a.captured ? 5 : 0));
+
+    for (let i = 0; i < moves.length; i++) {
+        const move = moves[i];
+        game.move(move);
+        const boardVal = minimax(game, depth - 1, -Infinity, Infinity, !isMaximizing);
+        game.undo();
+
+        if (isMaximizing) {
+            if (boardVal > bestValue) {
+                bestValue = boardVal;
+                bestMove = move;
+            }
+        } else {
+            if (boardVal < bestValue) {
+                bestValue = boardVal;
+                bestMove = move;
+            }
+        }
+    }
+    return bestMove || moves[0];
+}
+
+/**
+ * ============================================================================
+ * 3. ГЛОБАЛЬНОЕ СОСТОЯНИЕ И 3D / WebAR СЦЕНА (Three.js)
+ * ============================================================================
+ */
+const chess = new Chess();
+let playerColor = 'w';
+let botDifficulty = 2;
+let isBotThinking = false;
+let isAnimating = false;
+let selectedSquare = null;
+let legalMovesForSelected = [];
+let pendingPromotion = null;
+let hintSquares = [];
+
+// Three.js переменные
+let scene, camera, renderer, controls;
+let boardGroup;          // Вся шахматная доска с фигурами (двигается/масштабируется в AR)
+let tilesMap = {};       // 'e4' -> Mesh клетки
+let highlightMap = {};   // 'e4' -> Mesh подсветки клетки
+let pieceMeshes = {};    // 'e4' -> THREE.Group фигуры
+let activeAnimations = [];
+let particles = [];
+let shockwaves = [];
+let checkAuraMesh = null;
+
+// Материалы
+let whitePieceMat, blackPieceMat, goldAccentMat;
+let lightTileMat, darkTileMat, frameMat;
+
+// WebXR & AR состояние
+let arMode = 'none'; // 'none' | 'webxr' | 'camera'
+let xrSession = null;
+let xrHitTestSource = null;
+let xrHitTestSourceRequested = false;
+let reticleMesh = null;
+let boardPlacedInXR = false;
+
+// Размеры доски (в метрах для естественного масштаба в AR: 36 см x 36 см)
+const TILE_SIZE = 0.045;
+const BOARD_OFFSET = TILE_SIZE * 3.5;
+
+const DIFF_NAMES = { 1: 'Новичок', 2: 'Тактик', 3: 'Гроссмейстер' };
+const UNICODE_PIECES = {
+    w: { p: '♙', r: '♖', n: '♘', b: '♗', q: '♕', k: '♔' },
+    b: { p: '♟', r: '♜', n: '♞', b: '♝', q: '♛', k: '♚' }
+};
+
+// Показ всплывающего уведомления
+let toastTimeout = null;
+function showToast(text) {
+    const el = document.getElementById('toast-msg');
+    el.textContent = text;
+    el.classList.remove('opacity-0');
+    clearTimeout(toastTimeout);
+    toastTimeout = setTimeout(() => el.classList.add('opacity-0'), 2600);
+}
+
+/**
+ * Создание текстуры координат (A-H, 1-8) для деревянной рамки доски
+ */
+function createLabelTexture(text) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.fillStyle = '#e2c792';
+    ctx.font = 'bold 34px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 32, 34);
+    const tex = new THREE.CanvasTexture(canvas);
+    return tex;
+}
+
+/**
+ * Процедурная генерация детальных 3D шахматных фигур (LatheGeometry + резные элементы)
+ */
+function createPieceGeometryAndMesh(type, color) {
+    const group = new THREE.Group();
+    const mainMat = color === 'w' ? whitePieceMat : blackPieceMat;
+    const scale = 0.0082; // Масштаб под размер клетки 0.045м
+
+    // Вспомогательная функция вращения профиля (LatheGeometry)
+    const makeLathe = (points, segments = 28) => {
+        const vecs = points.map(([x, y]) => new THREE.Vector2(x * scale, y * scale));
+        const geom = new THREE.LatheGeometry(vecs, segments);
+        const mesh = new THREE.Mesh(geom, mainMat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        return mesh;
+    };
+
+    // Декоративное золотое колечко у основания для премиального вида
+    const ringGeom = new THREE.TorusGeometry(1.42 * scale, 0.09 * scale, 10, 28);
+    ringGeom.rotateX(Math.PI / 2);
+    const goldRing = new THREE.Mesh(ringGeom, goldAccentMat);
+    goldRing.position.y = 0.55 * scale;
+    group.add(goldRing);
+
+    if (type === 'p') {
+        // ПЕШКА
+        const body = makeLathe([
+            [0, 0], [1.65, 0], [1.65, 0.35], [1.4, 0.6], [1.15, 0.9],
+            [0.85, 2.2], [0.65, 3.1], [1.05, 3.3], [0.65, 3.55], [0, 3.55]
+        ]);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.92 * scale, 24, 18), mainMat);
+        head.position.y = 4.25 * scale;
+        head.castShadow = true;
+        group.add(body, head);
+
+    } else if (type === 'r') {
+        // ЛАДЬЯ
+        const body = makeLathe([
+            [0, 0], [1.85, 0], [1.85, 0.45], [1.55, 0.75], [1.3, 1.2],
+            [1.05, 3.8], [1.45, 4.15], [1.45, 5.0], [1.05, 5.0], [1.05, 4.45], [0, 4.45]
+        ]);
+        group.add(body);
+        // Зубцы башни (6 штук)
+        for (let i = 0; i < 6; i++) {
+            const angle = (i / 6) * Math.PI * 2;
+            const battlement = new THREE.Mesh(
+                new THREE.BoxGeometry(0.55 * scale, 0.55 * scale, 0.45 * scale),
+                mainMat
+            );
+            battlement.position.set(
+                Math.cos(angle) * 1.25 * scale,
+                5.15 * scale,
+                Math.sin(angle) * 1.25 * scale
+            );
+            battlement.rotation.y = -angle;
+            battlement.castShadow = true;
+            group.add(battlement);
+        }
+
+    } else if (type === 'n') {
+        // КОНЬ (постамент + скульптурная голова коня с гривой)
+        const base = makeLathe([
+            [0, 0], [1.85, 0], [1.85, 0.45], [1.55, 0.75], [1.35, 1.3], [0, 1.3]
+        ]);
+        group.add(base);
+
+        const horseShape = new THREE.Shape();
+        horseShape.moveTo(-1.0, 0);
+        horseShape.lineTo(1.1, 0);
+        horseShape.quadraticCurveTo(1.2, 1.5, 0.65, 2.7);
+        horseShape.lineTo(1.55, 3.25); // Морда
+        horseShape.lineTo(1.35, 3.85); // Нос
+        horseShape.lineTo(0.45, 4.35); // Лоб
+        horseShape.lineTo(0.35, 4.95); // Уши
+        horseShape.lineTo(-0.1, 4.45);
+        horseShape.quadraticCurveTo(-1.35, 3.8, -1.25, 1.7);
+        horseShape.closePath();
+
+        const extrudeSettings = {
+            depth: 0.95,
+            bevelEnabled: true,
+            bevelSegments: 4,
+            steps: 1,
+            bevelSize: 0.22,
+            bevelThickness: 0.22
+        };
+        const horseGeom = new THREE.ExtrudeGeometry(horseShape, extrudeSettings);
+        horseGeom.center();
+        const horseMesh = new THREE.Mesh(horseGeom, mainMat);
+        horseMesh.scale.set(scale, scale, scale);
+        horseMesh.position.set(0, 3.35 * scale, 0);
+        // Разворачиваем коня лицом к противнику
+        horseMesh.rotation.y = color === 'w' ? Math.PI / 2 : -Math.PI / 2;
+        horseMesh.castShadow = true;
+        group.add(horseMesh);
+
+    } else if (type === 'b') {
+        // СЛОН (митра с характерным вырезом и навершием)
+        const body = makeLathe([
+            [0, 0], [1.85, 0], [1.85, 0.45], [1.5, 0.75], [1.25, 1.2],
+            [0.9, 3.8], [1.25, 4.05], [0.85, 4.3], [1.15, 5.15],
+            [0.65, 6.05], [0, 6.3]
+        ]);
+        const finial = new THREE.Mesh(new THREE.SphereGeometry(0.34 * scale, 16, 12), goldAccentMat);
+        finial.position.y = 6.52 * scale;
+        finial.castShadow = true;
+        group.add(body, finial);
+
+    } else if (type === 'q') {
+        // ФЕРЗЬ (высокий стан с короной и жемчужиной)
+        const body = makeLathe([
+            [0, 0], [2.0, 0], [2.0, 0.5], [1.65, 0.85], [1.35, 1.4],
+            [0.95, 4.8], [1.45, 5.1], [1.05, 5.4], [1.5, 6.35],
+            [0.95, 6.6], [0, 6.75]
+        ]);
+        const orb = new THREE.Mesh(new THREE.SphereGeometry(0.42 * scale, 18, 14), goldAccentMat);
+        orb.position.y = 7.05 * scale;
+        orb.castShadow = true;
+        group.add(body, orb);
+
+        // Зубцы короны ферзя
+        for (let i = 0; i < 8; i++) {
+            const angle = (i / 8) * Math.PI * 2;
+            const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.2 * scale, 10, 8), goldAccentMat);
+            pearl.position.set(
+                Math.cos(angle) * 1.38 * scale,
+                6.42 * scale,
+                Math.sin(angle) * 1.38 * scale
+            );
+            group.add(pearl);
+        }
+
+    } else if (type === 'k') {
+        // КОРОЛЬ (самая высокая фигура с золотым крестом)
+        const body = makeLathe([
+            [0, 0], [2.05, 0], [2.05, 0.5], [1.7, 0.85], [1.4, 1.45],
+            [1.0, 5.3], [1.55, 5.6], [1.1, 5.95], [1.5, 6.95],
+            [0.8, 7.35], [0, 7.45]
+        ]);
+        // Крест короля
+        const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.32 * scale, 1.25 * scale, 0.32 * scale), goldAccentMat);
+        crossV.position.y = 8.05 * scale;
+        const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.95 * scale, 0.3 * scale, 0.32 * scale), goldAccentMat);
+        crossH.position.y = 8.15 * scale;
+        crossV.castShadow = true;
+        crossH.castShadow = true;
+        group.add(body, crossV, crossH);
+    }
+
+    return group;
+}
+
+/**
+ * Инициализация 3D сцены, освещения, шахматной доски и ретикла WebXR
+ */
+function initThreeJS() {
+    const container = document.getElementById('canvas-container');
+
+    scene = new THREE.Scene();
+
+    camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 50);
+    camera.position.set(0, 0.42, 0.44);
+
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.xr.enabled = true;
+    container.appendChild(renderer.domElement);
+
+    // OrbitControls для плавного вращения и приближения на телефоне и ПК
+    controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.maxPolarAngle = Math.PI / 2 - 0.05;
+    controls.minDistance = 0.22;
+    controls.maxDistance = 1.15;
+    controls.target.set(0, 0.02, 0);
+
+    // Освещение (мягкий студийный свет + тени)
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xdbeafe, 0.85);
+    hemiLight.position.set(0, 2, 0);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfffbeb, 0.95);
+    dirLight.position.set(0.45, 0.9, 0.55);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.camera.near = 0.1;
+    dirLight.shadow.camera.far = 3;
+    const d = 0.32;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    dirLight.shadow.bias = -0.001;
+    scene.add(dirLight);
+
+    const fillLight = new THREE.DirectionalLight(0xe0f2fe, 0.4);
+    fillLight.position.set(-0.5, 0.6, -0.4);
+    scene.add(fillLight);
+
+    // Материалы фигур и доски
+    whitePieceMat = new THREE.MeshStandardMaterial({
+        color: 0xfaf7f0,
+        roughness: 0.22,
+        metalness: 0.08
+    });
+    blackPieceMat = new THREE.MeshStandardMaterial({
+        color: 0x1e242b,
+        roughness: 0.25,
+        metalness: 0.25
+    });
+    goldAccentMat = new THREE.MeshStandardMaterial({
+        color: 0xd4af37,
+        roughness: 0.28,
+        metalness: 0.82
+    });
+    lightTileMat = new THREE.MeshStandardMaterial({
+        color: 0xf1e7d5,
+        roughness: 0.38,
+        metalness: 0.05
+    });
+    darkTileMat = new THREE.MeshStandardMaterial({
+        color: 0x5c4033,
+        roughness: 0.42,
+        metalness: 0.08
+    });
+    frameMat = new THREE.MeshStandardMaterial({
+        color: 0x2c1d16,
+        roughness: 0.45,
+        metalness: 0.12
+    });
+
+    // Строим доску
+    buildChessBoard();
+
+    // Кольцо-прицел (Reticle) для размещения доски на столе в WebXR
+    const reticleGeom = new THREE.RingGeometry(0.14, 0.17, 36).rotateX(-Math.PI / 2);
+    const reticleMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide });
+    reticleMesh = new THREE.Mesh(reticleGeom, reticleMat);
+    reticleMesh.matrixAutoUpdate = false;
+    reticleMesh.visible = false;
+    scene.add(reticleMesh);
+
+    // Подписка на события окна и клики/касания
+    window.addEventListener('resize', onWindowResize);
+    setupPointerInteraction();
+}
+
+/**
+ * Построение 3D шахматной доски, рамки с буквами/цифрами и индикаторов ходов
+ */
+function buildChessBoard() {
+    boardGroup = new THREE.Group();
+    scene.add(boardGroup);
+
+    const boardWidth = TILE_SIZE * 8;
+    const frameWidth = boardWidth + 0.044;
+    const frameHeight = 0.018;
+
+    // Деревянное основание-рамка
+    const baseGeom = new THREE.BoxGeometry(frameWidth, frameHeight, frameWidth);
+    const baseMesh = new THREE.Mesh(baseGeom, frameMat);
+    baseMesh.position.y = -frameHeight / 2;
+    baseMesh.receiveShadow = true;
+    boardGroup.add(baseMesh);
+
+    // Тонкая золотая инкрустация вокруг игрового поля
+    const inlayGeom = new THREE.BoxGeometry(boardWidth + 0.005, frameHeight + 0.001, boardWidth + 0.005);
+    const inlayMesh = new THREE.Mesh(inlayGeom, goldAccentMat);
+    inlayMesh.position.y = -frameHeight / 2;
+    boardGroup.add(inlayMesh);
+
+    // 64 клетки + подсветки
+    const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    const tileGeom = new THREE.BoxGeometry(TILE_SIZE, 0.004, TILE_SIZE);
+    const hlGeom = new THREE.PlaneGeometry(TILE_SIZE * 0.92, TILE_SIZE * 0.92);
+    hlGeom.rotateX(-Math.PI / 2);
+
+    for (let row = 0; row < 8; row++) { // row 0 = 8-я горизонталь, row 7 = 1-я горизонталь
+        for (let col = 0; col < 8; col++) {
+            const sq = files[col] + (8 - row);
+            const isLight = (row + col) % 2 === 0;
+            const tile = new THREE.Mesh(tileGeom, isLight ? lightTileMat : darkTileMat);
+
+            const x = col * TILE_SIZE - BOARD_OFFSET;
+            const z = row * TILE_SIZE - BOARD_OFFSET;
+            tile.position.set(x, 0.001, z);
+            tile.receiveShadow = true;
+            tile.userData = { square: sq };
+            boardGroup.add(tile);
+            tilesMap[sq] = tile;
+
+            // Слой подсветки клетки
+            const hlMat = new THREE.MeshBasicMaterial({
+                color: 0xf59e0b,
+                transparent: true,
+                opacity: 0,
+                depthWrite: false
+            });
+            const hlMesh = new THREE.Mesh(hlGeom, hlMat);
+            hlMesh.position.set(x, 0.0036, z);
+            hlMesh.userData = { square: sq, baseOpacity: 0 };
+            boardGroup.add(hlMesh);
+            highlightMap[sq] = hlMesh;
+        }
+    }
+
+    // Координаты на бортиках (A-H и 1-8)
+    const labelGeom = new THREE.PlaneGeometry(0.016, 0.016);
+    labelGeom.rotateX(-Math.PI / 2);
+    const borderOffset = boardWidth / 2 + 0.011;
+
+    for (let i = 0; i < 8; i++) {
+        const pos = i * TILE_SIZE - BOARD_OFFSET;
+        // Буквы снизу и сверху
+        const fileTex = createLabelTexture(files[i].toUpperCase());
+        const fileMat = new THREE.MeshBasicMaterial({ map: fileTex, transparent: true });
+        const lblBottom = new THREE.Mesh(labelGeom, fileMat);
+        lblBottom.position.set(pos, 0.001, borderOffset);
+        const lblTop = new THREE.Mesh(labelGeom, fileMat);
+        lblTop.position.set(pos, 0.001, -borderOffset);
+        lblTop.rotation.y = Math.PI;
+        boardGroup.add(lblBottom, lblTop);
+
+        // Цифры слева и справа
+        const rankTex = createLabelTexture(String(8 - i));
+        const rankMat = new THREE.MeshBasicMaterial({ map: rankTex, transparent: true });
+        const lblLeft = new THREE.Mesh(labelGeom, rankMat);
+        lblLeft.position.set(-borderOffset, 0.001, pos);
+        const lblRight = new THREE.Mesh(labelGeom, rankMat);
+        lblRight.position.set(borderOffset, 0.001, pos);
+        lblRight.rotation.y = Math.PI;
+        boardGroup.add(lblLeft, lblRight);
+    }
+
+    // Пульсирующая красная аура для Шаха королю
+    const auraGeom = new THREE.RingGeometry(TILE_SIZE * 0.25, TILE_SIZE * 0.48, 32).rotateX(-Math.PI / 2);
+    const auraMat = new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide
+    });
+    checkAuraMesh = new THREE.Mesh(auraGeom, auraMat);
+    checkAuraMesh.position.y = 0.0045;
+    checkAuraMesh.visible = false;
+    boardGroup.add(checkAuraMesh);
+}
+
+/**
+ * Конвертация шахматной клетки ('e4') в локальные координаты (x, z) на доске
+ */
+function squareToPosition(sq) {
+    const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    const col = files.indexOf(sq[0]);
+    const row = 8 - parseInt(sq[1], 10);
+    return new THREE.Vector3(
+        col * TILE_SIZE - BOARD_OFFSET,
+        0.003,
+        row * TILE_SIZE - BOARD_OFFSET
+    );
+}
+
+/**
+ * Полная синхронизация 3D-фигур с текущим состоянием chess.js
+ */
+function syncBoardPieces() {
+    // Удаляем старые меши
+    Object.values(pieceMeshes).forEach(mesh => boardGroup.remove(mesh));
+    pieceMeshes = {};
+
+    const board = chess.board();
+    const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            const p = board[r][c];
+            if (!p) continue;
+            const sq = files[c] + (8 - r);
+            const mesh = createPieceGeometryAndMesh(p.type, p.color);
+            const pos = squareToPosition(sq);
+            mesh.position.copy(pos);
+            mesh.userData = { square: sq, type: p.type, color: p.color };
+            boardGroup.add(mesh);
+            pieceMeshes[sq] = mesh;
+        }
+    }
+    updateCheckHighlight();
+    updateCapturedUI();
+}
+
+/**
+ * ============================================================================
+ * 4. ЭФФЕКТЫ, АНИМАЦИИ ХОДОВ, ВЗЯТИЙ И ЧАСТИЦ
+ * ============================================================================
+ */
+function spawnCaptureParticles(position, isGoldBurst = true) {
+    const count = 24;
+    const geom = new THREE.OctahedronGeometry(0.0032, 0);
+    for (let i = 0; i < count; i++) {
+        const mat = new THREE.MeshBasicMaterial({
+            color: (i % 2 === 0 && isGoldBurst) ? 0xfbbf24 : 0xef4444,
+            transparent: true,
+            opacity: 1
+        });
+        const p = new THREE.Mesh(geom, mat);
+        p.position.copy(position);
+        p.position.y += 0.025;
+
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 0.04 + Math.random() * 0.09;
+        const vy = 0.08 + Math.random() * 0.12;
+
+        boardGroup.add(p);
+        particles.push({
+            mesh: p,
+            vx: Math.cos(angle) * speed,
+            vy: vy,
+            vz: Math.sin(angle) * speed,
+            life: 1.0
+        });
+    }
+
+    // Ударная волна на клетке при взятии
+    const ringGeom = new THREE.RingGeometry(0.004, 0.008, 32).rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide
+    });
+    const ring = new THREE.Mesh(ringGeom, ringMat);
+    ring.position.copy(position);
+    ring.position.y = 0.0045;
+    boardGroup.add(ring);
+    shockwaves.push({ mesh: ring, scale: 1, opacity: 0.9 });
+}
+
+/**
+ * Плавная 3D-анимация хода с параболической дугой и эффектом взятия
+ */
+function animateMove3D(moveObj, onComplete) {
+    isAnimating = true;
+    const fromSq = moveObj.from;
+    const toSq = moveObj.to;
+    const movingPiece = pieceMeshes[fromSq];
+
+    if (!movingPiece) {
+        syncBoardPieces();
+        isAnimating = false;
+        if (onComplete) onComplete();
+        return;
+    }
+
+    const startPos = movingPiece.position.clone();
+    const endPos = squareToPosition(toSq);
+
+    // Определяем срубленную фигуру (включая взятие на проходе en passant)
+    let capturedSq = toSq;
+    if (moveObj.flags.includes('e')) {
+        capturedSq = toSq[0] + fromSq[1];
+    }
+    const capturedPiece = pieceMeshes[capturedSq];
+
+    // Высота прыжка: Конь прыгает высоко по дуге, остальные плавно скользят
+    const arcHeight = moveObj.piece === 'n' ? 0.065 : (capturedPiece ? 0.032 : 0.015);
+    const duration = 0.36; // секунды
+    let elapsed = 0;
+    let captureTriggered = false;
+
+    // Если рокировка — сразу анимируем и ладью
+    let rookAnim = null;
+    if (moveObj.flags.includes('k') || moveObj.flags.includes('q')) {
+        const rank = fromSq[1];
+        const rookFrom = moveObj.flags.includes('k') ? ('h' + rank) : ('a' + rank);
+        const rookTo = moveObj.flags.includes('k') ? ('f' + rank) : ('d' + rank);
+        const rookMesh = pieceMeshes[rookFrom];
+        if (rookMesh) {
+            rookAnim = {
+                mesh: rookMesh,
+                from: rookFrom,
+                to: rookTo,
+                start: rookMesh.position.clone(),
+                end: squareToPosition(rookTo)
+            };
+        }
+    }
+
+    activeAnimations.push({
+        update(dt) {
+            elapsed += dt;
+            const t = Math.min(elapsed / duration, 1);
+            // Плавная кривая easeInOutCubic
+            const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+            movingPiece.position.lerpVectors(startPos, endPos, ease);
+            movingPiece.position.y = startPos.y + Math.sin(t * Math.PI) * arcHeight;
+
+            if (rookAnim) {
+                rookAnim.mesh.position.lerpVectors(rookAnim.start, rookAnim.end, ease);
+                rookAnim.mesh.position.y = rookAnim.start.y + Math.sin(t * Math.PI) * 0.012;
+            }
+
+            // В момент удара (75% пути) запускаем разлёт срубленной фигуры и частиц
+            if (capturedPiece && t >= 0.72 && !captureTriggered) {
+                captureTriggered = true;
+                spawnCaptureParticles(endPos, true);
+                audio.playCapture();
+
+                // Анимация вылета и растворения срубленной фигуры
+                let capT = 0;
+                activeAnimations.push({
+                    update(dt2) {
+                        capT += dt2 * 3.2;
+                        capturedPiece.position.y += dt2 * 0.25;
+                        capturedPiece.rotation.y += dt2 * 12;
+                        capturedPiece.rotation.z += dt2 * 6;
+                        const s = Math.max(0.01, 1 - capT);
+                        capturedPiece.scale.set(s, s, s);
+                        if (capT >= 1) {
+                            boardGroup.remove(capturedPiece);
+                            return true;
+                        }
+                        return false;
+                    }
+                });
+            }
+
+            if (t >= 1) {
+                movingPiece.position.copy(endPos);
+                if (!capturedPiece) {
+                    audio.playMove();
+                }
+
+                // Обновляем карту мешей
+                delete pieceMeshes[fromSq];
+                if (capturedPiece) delete pieceMeshes[capturedSq];
+
+                // Если пешка превратилась в ферзя/ладью/слона/коня — заменяем 3D модель
+                if (moveObj.promotion) {
+                    boardGroup.remove(movingPiece);
+                    const promoMesh = createPieceGeometryAndMesh(moveObj.promotion, moveObj.color);
+                    promoMesh.position.copy(endPos);
+                    promoMesh.userData = { square: toSq, type: moveObj.promotion, color: moveObj.color };
+                    boardGroup.add(promoMesh);
+                    pieceMeshes[toSq] = promoMesh;
+                    spawnCaptureParticles(endPos, true);
+                } else {
+                    movingPiece.userData.square = toSq;
+                    pieceMeshes[toSq] = movingPiece;
+                }
+
+                if (rookAnim) {
+                    rookAnim.mesh.position.copy(rookAnim.end);
+                    rookAnim.mesh.userData.square = rookAnim.to;
+                    delete pieceMeshes[rookAnim.from];
+                    pieceMeshes[rookAnim.to] = rookAnim.mesh;
+                }
+
+                isAnimating = false;
+                if (onComplete) onComplete();
+                return true;
+            }
+            return false;
+        }
+    });
+}
+
+/**
+ * ============================================================================
+ * 5. ПОДСВЕТКА КЛЕТОК, ВЫБОР ФИГУР И ОБРАБОТКА НАЖАТИЙ (Мышь и Тачскрин)
+ * ============================================================================
+ */
+function clearHighlights() {
+    Object.values(highlightMap).forEach(hl => {
+        hl.material.opacity = 0;
+        hl.userData.baseOpacity = 0;
+    });
+
+    // Подсветка последнего хода
+    const history = chess.history({ verbose: true });
+    if (history.length > 0) {
+        const last = history[history.length - 1];
+        setTileHighlight(last.from, 0x38bdf8, 0.32);
+        setTileHighlight(last.to, 0x38bdf8, 0.42);
+    }
+
+    // Подсветка подсказки
+    if (hintSquares.length === 2) {
+        setTileHighlight(hintSquares[0], 0xa855f7, 0.55);
+        setTileHighlight(hintSquares[1], 0xa855f7, 0.65);
+    }
+}
+
+function setTileHighlight(sq, hexColor, opacity) {
+    const hl = highlightMap[sq];
+    if (!hl) return;
+    hl.material.color.setHex(hexColor);
+    hl.material.opacity = opacity;
+    hl.userData.baseOpacity = opacity;
+}
+
+function updateCheckHighlight() {
+    if (!chess.in_check()) {
+        checkAuraMesh.visible = false;
+        return;
+    }
+    const turn = chess.turn();
+    const board = chess.board();
+    const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            const p = board[r][c];
+            if (p && p.type === 'k' && p.color === turn) {
+                const kingSq = files[c] + (8 - r);
+                const pos = squareToPosition(kingSq);
+                checkAuraMesh.position.set(pos.x, 0.0045, pos.z);
+                checkAuraMesh.visible = true;
+                return;
+            }
+        }
+    }
+}
+
+function selectSquare(sq) {
+    if (isBotThinking || isAnimating || chess.game_over()) return;
+    if (chess.turn() !== playerColor) return;
+
+    // Если уже выбрана фигура и игрок нажал на допустимую клетку назначения — делаем ход
+    const targetMove = legalMovesForSelected.find(m => m.to === sq);
+    if (selectedSquare && targetMove) {
+        // Проверка на превращение пешки
+        const isPromotion = legalMovesForSelected.some(m => m.to === sq && m.promotion);
+        if (isPromotion) {
+            pendingPromotion = { from: selectedSquare, to: sq };
+            openPromotionModal();
+            return;
+        }
+        executePlayerMove({ from: selectedSquare, to: sq });
+        return;
+    }
+
+    // Проверяем, стоит ли на нажатой клетке фигура игрока
+    const piece = chess.get(sq);
+    if (piece && piece.color === playerColor) {
+        selectedSquare = sq;
+        hintSquares = [];
+        legalMovesForSelected = chess.moves({ square: sq, verbose: true });
+
+        clearHighlights();
+        setTileHighlight(sq, 0xf59e0b, 0.65); // Золотой выбор
+
+        legalMovesForSelected.forEach(m => {
+            if (m.captured || m.flags.includes('e')) {
+                setTileHighlight(m.to, 0xef4444, 0.6); // Красный для взятия
+            } else {
+                setTileHighlight(m.to, 0x10b981, 0.48); // Изумрудный для свободного хода
+            }
+        });
+    } else {
+        selectedSquare = null;
+        legalMovesForSelected = [];
+        clearHighlights();
+    }
+}
+
+function executePlayerMove(moveSpec) {
+    const moveObj = chess.move(moveSpec);
+    if (!moveObj) return;
+
+    selectedSquare = null;
+    legalMovesForSelected = [];
+    hintSquares = [];
+    clearHighlights();
+
+    animateMove3D(moveObj, () => {
+        updateCheckHighlight();
+        updateCapturedUI();
+        if (checkGameState()) return;
+
+        // Передаём ход боту
+        triggerBotTurn();
+    });
+}
+
+function triggerBotTurn() {
+    if (chess.game_over() || chess.turn() === playerColor) return;
+    isBotThinking = true;
+    updateStatusBanner();
+
+    // Небольшая задержка, чтобы анимация игрока завершилась и интерфейс обновился
+    setTimeout(() => {
+        const aiMove = getBestAIMove(chess, botDifficulty);
+        if (aiMove) {
+            const executed = chess.move(aiMove);
+            clearHighlights();
+            animateMove3D(executed, () => {
+                isBotThinking = false;
+                updateCheckHighlight();
+                updateCapturedUI();
+                checkGameState();
+            });
+        } else {
+            isBotThinking = false;
+            checkGameState();
+        }
+    }, 320);
+}
+
+/**
+ * Raycasting для кликов мышью и касаний на смартфоне
+ */
+function setupPointerInteraction() {
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downX = 0, downY = 0, downTime = 0;
+
+    const dom = renderer.domElement;
+
+    dom.addEventListener('pointerdown', (e) => {
+        downX = e.clientX;
+        downY = e.clientY;
+        downTime = performance.now();
+    });
+
+    dom.addEventListener('pointerup', (e) => {
+        // Игнорируем, если пользователь вращал камеру (сдвиг > 10px)
+        const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
+        const elapsed = performance.now() - downTime;
+        if (dist > 12 || elapsed > 500) return;
+
+        // В WebXR при первом тапе ставим доску на поверхность
+        if (arMode === 'webxr' && !boardPlacedInXR && reticleMesh.visible) {
+            placeBoardAtReticle();
+            return;
+        }
+
+        const rect = dom.getBoundingClientRect();
+        pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+        raycaster.setFromCamera(pointer, camera);
+
+        // Проверяем пересечения с клетками и фигурами
+        const targets = [...Object.values(tilesMap), ...Object.values(pieceMeshes)];
+        const intersects = raycaster.intersectObjects(targets, true);
+
+        if (intersects.length > 0) {
+            let obj = intersects[0].object;
+            while (obj && !obj.userData?.square) {
+                obj = obj.parent;
+            }
+            if (obj && obj.userData.square) {
+                selectSquare(obj.userData.square);
+            }
+        }
+    });
+}
+
+/**
+ * ============================================================================
+ * 6. ОБНОВЛЕНИЕ UI, СТАТУСА И СРУБЛЕННЫХ ФИГУР
+ * ============================================================================
+ */
+function updateStatusBanner() {
+    const dot = document.getElementById('status-dot');
+    const title = document.getElementById('status-text');
+    const sub = document.getElementById('sub-status-text');
+
+    sub.textContent = `Сложность: ${DIFF_NAMES[botDifficulty]} • Вы: ${playerColor === 'w' ? 'Белые' : 'Чёрные'}`;
+
+    if (chess.in_checkmate()) {
+        const playerWon = chess.turn() !== playerColor;
+        dot.className = `w-3 h-3 rounded-full ${playerWon ? 'bg-emerald-500' : 'bg-rose-500'} shrink-0`;
+        title.textContent = playerWon ? 'Мат! Вы победили!' : 'Мат! Победил бот';
+        return;
+    }
+    if (chess.in_draw() || chess.in_stalemate()) {
+        dot.className = 'w-3 h-3 rounded-full bg-amber-500 shrink-0';
+        title.textContent = chess.in_stalemate() ? 'Пат! Ничья' : 'Ничья';
+        return;
+    }
+
+    if (isBotThinking) {
+        dot.className = 'w-3 h-3 rounded-full bg-amber-500 animate-ping shrink-0';
+        title.textContent = 'Думает бот...';
+    } else if (chess.in_check()) {
+        dot.className = 'w-3 h-3 rounded-full bg-rose-500 animate-pulse shrink-0';
+        title.textContent = 'Шах! Ваш ход';
+    } else {
+        dot.className = 'w-3 h-3 rounded-full bg-emerald-500 shrink-0';
+        title.textContent = `Ваш ход (${playerColor === 'w' ? 'Белые' : 'Чёрные'})`;
+    }
+}
+
+function checkGameState() {
+    updateStatusBanner();
+
+    if (chess.game_over()) {
+        const modal = document.getElementById('modal-gameover');
+        const emoji = document.getElementById('gameover-emoji');
+        const title = document.getElementById('gameover-title');
+        const desc = document.getElementById('gameover-desc');
+
+        if (chess.in_checkmate()) {
+            const playerWon = chess.turn() !== playerColor;
+            emoji.textContent = playerWon ? '🏆' : '🤖';
+            title.textContent = playerWon ? 'Блестящая победа!' : 'Поражение';
+            desc.textContent = playerWon ? 'Вы поставили мат королю бота.' : 'Бот поставил мат вашему королю.';
+            audio.playGameOver(playerWon);
+        } else {
+            emoji.textContent = '🤝';
+            title.textContent = 'Ничья!';
+            desc.textContent = chess.in_stalemate() ? 'Партия завершилась патом.' : 'Ничейная позиция на доске.';
+            audio.playGameOver(false);
+        }
+
+        setTimeout(() => {
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }, 450);
+        return true;
+    }
+
+    if (chess.in_check()) {
+        audio.playCheck();
+    }
+    return false;
+}
+
+function updateCapturedUI() {
+    const initial = { p: 8, n: 2, b: 2, r: 2, q: 1 };
+    const current = { w: { p: 0, n: 0, b: 0, r: 0, q: 0 }, b: { p: 0, n: 0, b: 0, r: 0, q: 0 } };
+
+    chess.board().forEach(row => {
+        row.forEach(cell => {
+            if (cell && cell.type !== 'k') {
+                current[cell.color][cell.type]++;
+            }
+        });
+    });
+
+    const botColor = playerColor === 'w' ? 'b' : 'w';
+    const playerCapEl = document.getElementById('captured-by-player');
+    const botCapEl = document.getElementById('captured-by-bot');
+    playerCapEl.innerHTML = '';
+    botCapEl.innerHTML = '';
+
+    let playerMatScore = 0;
+    let botMatScore = 0;
+    const matValues = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+
+    ['q', 'r', 'b', 'n', 'p'].forEach(type => {
+        // Фигуры, срубленные игроком (недостающие у бота)
+        const lostByBot = Math.max(0, initial[type] - current[botColor][type]);
+        for (let i = 0; i < lostByBot; i++) {
+            playerCapEl.innerHTML += `<span>${UNICODE_PIECES[botColor][type]}</span>`;
+            playerMatScore += matValues[type];
+        }
+        // Фигуры, срубленные ботом (недостающие у игрока)
+        const lostByPlayer = Math.max(0, initial[type] - current[playerColor][type]);
+        for (let i = 0; i < lostByPlayer; i++) {
+            botCapEl.innerHTML += `<span>${UNICODE_PIECES[playerColor][type]}</span>`;
+            botMatScore += matValues[type];
+        }
+    });
+
+    const diff = playerMatScore - botMatScore;
+    document.getElementById('player-advantage').textContent = diff > 0 ? `+${diff}` : '';
+    document.getElementById('bot-advantage').textContent = diff < 0 ? `+${Math.abs(diff)}` : '';
+}
+
+function openPromotionModal() {
+    const icons = UNICODE_PIECES[playerColor];
+    document.getElementById('promo-icon-q').textContent = icons.q;
+    document.getElementById('promo-icon-r').textContent = icons.r;
+    document.getElementById('promo-icon-b').textContent = icons.b;
+    document.getElementById('promo-icon-n').textContent = icons.n;
+
+    const modal = document.getElementById('modal-promotion');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+}
+
+/**
+ * ============================================================================
+ * 7. РЕЖИМ AR (WebXR на Android + AR-Камера на iOS / десктопе)
+ * ============================================================================
+ */
+async function toggleARMode() {
+    if (arMode !== 'none') {
+        exitARMode();
+        return;
+    }
+
+    // 1. Проверяем поддержку настоящего WebXR immersive-ar (Android Chrome)
+    if (navigator.xr) {
+        try {
+            const supported = await navigator.xr.isSessionSupported('immersive-ar');
+            if (supported) {
+                await startWebXRSession();
+                return;
+            }
+        } catch (err) {
+            console.warn('WebXR недоступен, переключаемся на AR-камеру:', err);
+        }
+    }
+
+    // 2. Fallback: Режим наложения 3D-доски поверх живого видео с камеры телефона (iOS Safari и др.)
+    await startCameraOverlayAR();
+}
+
+async function startWebXRSession() {
+    try {
+        const sessionInit = {
+            requiredFeatures: ['hit-test'],
+            optionalFeatures: ['dom-overlay'],
+            domOverlay: { root: document.getElementById('hud-overlay') }
+        };
+        xrSession = await navigator.xr.requestSession('immersive-ar', sessionInit);
+        renderer.xr.setReferenceSpaceType('local');
+        await renderer.xr.setSession(xrSession);
+
+        arMode = 'webxr';
+        boardPlacedInXR = false;
+        boardGroup.visible = false; // Ждём установки на поверхность по прицелу
+
+        document.getElementById('btn-ar-label').textContent = 'Выйти из AR';
+        document.getElementById('ar-helper-banner').classList.remove('hidden');
+        document.getElementById('ar-helper-text').textContent =
+            'Медленно поводите телефоном по столу или полу и коснитесь экрана, чтобы поставить доску.';
+
+        xrSession.addEventListener('end', () => {
+            exitARMode();
+        });
+    } catch (e) {
+        console.warn('Ошибка запуска WebXR, переход на камеру:', e);
+        await startCameraOverlayAR();
+    }
+}
+
+function placeBoardAtReticle() {
+    if (!reticleMesh.visible) return;
+    boardGroup.position.setFromMatrixPosition(reticleMesh.matrix);
+    boardGroup.visible = true;
+    boardPlacedInXR = true;
+    reticleMesh.visible = false;
+    document.getElementById('ar-helper-text').textContent =
+        'Доска установлена! Нажимайте на фигуры, чтобы ходить.';
+    showToast('Шахматная доска размещена в пространстве');
+}
+
+async function startCameraOverlayAR() {
+    const videoEl = document.getElementById('ar-video-bg');
+    try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error('Камера не поддерживается в этом браузере');
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false
+        });
+        videoEl.srcObject = stream;
+        videoEl.style.display = 'block';
+        document.body.style.background = 'transparent';
+
+        arMode = 'camera';
+        boardGroup.visible = true;
+        document.getElementById('btn-ar-label').textContent = 'Закрыть камеру';
+        document.getElementById('ar-helper-banner').classList.remove('hidden');
+        document.getElementById('ar-helper-text').textContent =
+            'AR-камера активна! Вращайте доску одним пальцем, меняйте размер ползунком.';
+        showToast('Режим AR-камеры включён');
+    } catch (err) {
+        showToast('Не удалось открыть камеру (требуется HTTPS или разрешение)');
+    }
+}
+
+function exitARMode() {
+    if (xrSession) {
+        xrSession.end().catch(() => {});
+        xrSession = null;
+    }
+    xrHitTestSource = null;
+    xrHitTestSourceRequested = false;
+    reticleMesh.visible = false;
+
+    const videoEl = document.getElementById('ar-video-bg');
+    if (videoEl.srcObject) {
+        videoEl.srcObject.getTracks().forEach(t => t.stop());
+        videoEl.srcObject = null;
+    }
+    videoEl.style.display = 'none';
+    document.body.style.background = 'radial-gradient(circle at 50% 35%, #f4f6f9 0%, #dde3ec 100%)';
+
+    arMode = 'none';
+    boardGroup.visible = true;
+    boardGroup.position.set(0, 0, 0);
+    boardGroup.scale.set(1, 1, 1);
+    document.getElementById('ar-scale-slider').value = '1';
+
+    document.getElementById('btn-ar-label').textContent = 'Открыть в AR / Камера';
+    document.getElementById('ar-helper-banner').classList.add('hidden');
+    resetCameraOrientation();
+}
+
+function resetCameraOrientation() {
+    const zSign = playerColor === 'w' ? 1 : -1;
+    camera.position.set(0, 0.42, 0.44 * zSign);
+    controls.target.set(0, 0.02, 0);
+    controls.update();
+}
+
+/**
+ * ============================================================================
+ * 8. ИНИЦИАЛИЗАЦИЯ КНОПОК ИНТЕРФЕЙСА
+ * ============================================================================
+ */
+function setupUIEvents() {
+    // Кнопка Звука
+    document.getElementById('btn-sound').addEventListener('click', () => {
+        audio.muted = !audio.muted;
+        document.getElementById('icon-sound-on').classList.toggle('hidden', audio.muted);
+        document.getElementById('icon-sound-off').classList.toggle('hidden', !audio.muted);
+        showToast(audio.muted ? 'Звук выключен' : 'Звук включён');
+    });
+
+    // Кнопка AR / Камера
+    document.getElementById('btn-ar').addEventListener('click', toggleARMode);
+
+    // Ползунок масштаба в AR
+    document.getElementById('ar-scale-slider').addEventListener('input', (e) => {
+        const s = parseFloat(e.target.value);
+        boardGroup.scale.set(s, s, s);
+    });
+
+    document.getElementById('btn-reset-cam').addEventListener('click', () => {
+        boardGroup.position.set(0, 0, 0);
+        boardGroup.scale.set(1, 1, 1);
+        document.getElementById('ar-scale-slider').value = '1';
+        resetCameraOrientation();
+    });
+
+    // Повернуть камеру (вид сбоку / со стороны игрока)
+    let angleToggle = false;
+    document.getElementById('btn-flip-cam').addEventListener('click', () => {
+        angleToggle = !angleToggle;
+        const zSign = playerColor === 'w' ? 1 : -1;
+        if (angleToggle) {
+            camera.position.set(0.36 * zSign, 0.38, 0.32 * zSign);
+        } else {
+            camera.position.set(0, 0.42, 0.44 * zSign);
+        }
+        controls.target.set(0, 0.02, 0);
+        controls.update();
+    });
+
+    // Отмена хода (возвращает ход бота и ход игрока)
+    document.getElementById('btn-undo').addEventListener('click', () => {
+        if (isBotThinking || isAnimating) return;
+        if (chess.history().length === 0) {
+            showToast('Нет ходов для отмены');
+            return;
+        }
+        chess.undo();
+        if (chess.turn() !== playerColor && chess.history().length > 0) {
+            chess.undo();
+        }
+        selectedSquare = null;
+        legalMovesForSelected = [];
+        hintSquares = [];
+        syncBoardPieces();
+        clearHighlights();
+        updateStatusBanner();
+        showToast('Ход отменён');
+    });
+
+    // Подсказка лучшего хода
+    document.getElementById('btn-hint').addEventListener('click', () => {
+        if (isBotThinking || isAnimating || chess.game_over()) return;
+        if (chess.turn() !== playerColor) return;
+
+        const best = getBestAIMove(chess, 2);
+        if (best) {
+            hintSquares = [best.from, best.to];
+            clearHighlights();
+            showToast(`Подсказка: ${best.from.toUpperCase()} → ${best.to.toUpperCase()}`);
+        }
+    });
+
+    // Модальное окно новой игры
+    const modalNew = document.getElementById('modal-new-game');
+    let chosenColor = playerColor;
+    let chosenDiff = botDifficulty;
+
+    document.getElementById('btn-new-game').addEventListener('click', () => {
+        modalNew.classList.remove('hidden');
+        modalNew.classList.add('flex');
+    });
+    document.getElementById('btn-cancel-new').addEventListener('click', () => {
+        modalNew.classList.add('hidden');
+        modalNew.classList.remove('flex');
+    });
+
+    document.querySelectorAll('.side-select-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.side-select-btn').forEach(b => {
+                b.classList.remove('border-slate-900', 'bg-slate-50');
+                b.classList.add('border-slate-200', 'bg-white');
+            });
+            btn.classList.remove('border-slate-200', 'bg-white');
+            btn.classList.add('border-slate-900', 'bg-slate-50');
+            chosenColor = btn.dataset.color;
+        });
+    });
+
+    document.querySelectorAll('.diff-select-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.diff-select-btn').forEach(b => {
+                b.classList.remove('border-slate-900', 'bg-slate-50');
+                b.classList.add('border-slate-200');
+            });
+            btn.classList.remove('border-slate-200');
+            btn.classList.add('border-slate-900', 'bg-slate-50');
+            chosenDiff = parseInt(btn.dataset.diff, 10);
+        });
+    });
+
+    document.getElementById('btn-start-new').addEventListener('click', () => {
+        modalNew.classList.add('hidden');
+        modalNew.classList.remove('flex');
+        startNewGame(chosenColor, chosenDiff);
+    });
+
+    document.getElementById('btn-gameover-restart').addEventListener('click', () => {
+        const goModal = document.getElementById('modal-gameover');
+        goModal.classList.add('hidden');
+        goModal.classList.remove('flex');
+        startNewGame(playerColor, botDifficulty);
+    });
+
+    // Выбор фигуры при превращении пешки
+    document.querySelectorAll('.promo-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const promoPiece = btn.dataset.promo;
+            const modalPromo = document.getElementById('modal-promotion');
+            modalPromo.classList.add('hidden');
+            modalPromo.classList.remove('flex');
+
+            if (pendingPromotion) {
+                executePlayerMove({
+                    from: pendingPromotion.from,
+                    to: pendingPromotion.to,
+                    promotion: promoPiece
+                });
+                pendingPromotion = null;
+            }
+        });
+    });
+}
+
+function startNewGame(color, diff) {
+    playerColor = color;
+    botDifficulty = diff;
+    chess.reset();
+    selectedSquare = null;
+    legalMovesForSelected = [];
+    hintSquares = [];
+    activeAnimations = [];
+    isBotThinking = false;
+    isAnimating = false;
+
+    syncBoardPieces();
+    clearHighlights();
+    updateStatusBanner();
+    resetCameraOrientation();
+
+    if (playerColor === 'b') {
+        triggerBotTurn();
+    }
+}
+
+/**
+ * ============================================================================
+ * 9. ГЛАВНЫЙ ЦИКЛ РЕНДЕРИНГА И АНИМАЦИИ
+ * ============================================================================
+ */
+function onWindowResize() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+const clock = new THREE.Clock();
+
+function animate(timestamp, frame) {
+    const dt = Math.min(clock.getDelta(), 0.05);
+    const elapsedTime = clock.getElapsedTime();
+
+    // Обработка WebXR Hit-Test для поиска реального стола/пола
+    if (frame && arMode === 'webxr' && !boardPlacedInXR) {
+        const referenceSpace = renderer.xr.getReferenceSpace();
+        const session = renderer.xr.getSession();
+
+        if (!xrHitTestSourceRequested) {
+            session.requestReferenceSpace('viewer').then((viewerSpace) => {
+                session.requestHitTestSource({ space: viewerSpace }).then((source) => {
+                    xrHitTestSource = source;
+                });
+            });
+            xrHitTestSourceRequested = true;
+        }
+
+        if (xrHitTestSource) {
+            const hitTestResults = frame.getHitTestResults(xrHitTestSource);
+            if (hitTestResults.length > 0) {
+                const hit = hitTestResults[0];
+                reticleMesh.visible = true;
+                reticleMesh.matrix.fromArray(hit.getPose(referenceSpace).transform.matrix);
+            } else {
+                reticleMesh.visible = false;
+            }
+        }
+    }
+
+    // Обновляем активные анимации ходов и взятий
+    for (let i = activeAnimations.length - 1; i >= 0; i--) {
+        const done = activeAnimations[i].update(dt);
+        if (done) activeAnimations.splice(i, 1);
+    }
+
+    // Обновляем 3D-частицы при срубании фигур
+    for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.vy -= 0.45 * dt; // гравитация
+        p.mesh.position.x += p.vx * dt;
+        p.mesh.position.y += p.vy * dt;
+        p.mesh.position.z += p.vz * dt;
+        p.mesh.rotation.x += 5 * dt;
+        p.mesh.rotation.y += 5 * dt;
+        p.life -= dt * 1.4;
+        p.mesh.material.opacity = Math.max(0, p.life);
+        if (p.life <= 0) {
+            boardGroup.remove(p.mesh);
+            particles.splice(i, 1);
+        }
+    }
+
+    // Расширяющиеся ударные волны при взятии
+    for (let i = shockwaves.length - 1; i >= 0; i--) {
+        const sw = shockwaves[i];
+        sw.scale += dt * 7.5;
+        sw.opacity -= dt * 1.8;
+        sw.mesh.scale.set(sw.scale, sw.scale, 1);
+        sw.mesh.material.opacity = Math.max(0, sw.opacity);
+        if (sw.opacity <= 0) {
+            boardGroup.remove(sw.mesh);
+            shockwaves.splice(i, 1);
+        }
+    }
+
+    // Мягкая пульсация подсветки клеток и ауры Шаха
+    const pulse = 0.85 + Math.sin(elapsedTime * 5) * 0.15;
+    Object.values(highlightMap).forEach(hl => {
+        if (hl.userData.baseOpacity > 0) {
+            hl.material.opacity = hl.userData.baseOpacity * pulse;
+        }
+    });
+
+    if (checkAuraMesh && checkAuraMesh.visible) {
+        const s = 0.92 + Math.sin(elapsedTime * 7) * 0.14;
+        checkAuraMesh.scale.set(s, s, 1);
+    }
+
+    if (arMode !== 'webxr') {
+        controls.update();
+    }
+
+    renderer.render(scene, camera);
+}
+
+window.onload = function () {
+    initThreeJS();
+    setupUIEvents();
+    startNewGame('w', 2);
+    renderer.setAnimationLoop(animate);
+};
+</script>
+</body>
+</html>
